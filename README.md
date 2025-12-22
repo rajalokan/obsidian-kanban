@@ -29,4 +29,3 @@ If you find this plugin useful and would like to support its development, you ca
 - Added “Rename tags” button with compact modal; This button action normalizes hashes and renames tags across all cards (including archive) with hierarchical tag support. [#05](https://github.com/rajalokan/obsidian-kanban/pull/5)
 
 - Intorcuded `Epics sidebar`, hover-to-open, default “This week” filter, filters for All/This week/Later/Wishlist, and tag tree grouped by top-level roots, showing only the child segment.[#06](https://github.com/rajalokan/obsidian-kanban/pull/6)
-

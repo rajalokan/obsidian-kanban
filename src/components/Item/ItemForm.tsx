@@ -49,10 +49,9 @@ export function ItemForm({ addItems, editState, setEditState, hideButton }: Item
             className={c('item-input')}
             placeholder={t('Card title...')}
             onEnter={(cm, mod, shift) => {
-              if (!allowNewLine(stateManager, mod, shift)) {
-                createItem(cm.state.doc.toString());
-                return true;
-              }
+              // For the quick-add input, always submit on any Enter combo to avoid getting stuck in the editor.
+              createItem(cm.state.doc.toString());
+              return true;
             }}
             onSubmit={(cm) => {
               createItem(cm.state.doc.toString());

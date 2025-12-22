@@ -163,6 +163,22 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
     }
   }, [boardData?.children.length]);
 
+  const applySearch = useCallback(
+    (query: string) => {
+      const trimmed = query ? (query.startsWith('#') ? query : `#${query}`) : '';
+      if (!trimmed) {
+        setIsSearching(false);
+        setSearchQuery('');
+        setDebouncedSearchQuery('');
+      } else {
+        setIsSearching(true);
+        setSearchQuery(trimmed);
+        setDebouncedSearchQuery(trimmed);
+      }
+    },
+    [setIsSearching, setSearchQuery, setDebouncedSearchQuery]
+  );
+
   useEffect(() => {
     if (boardData?.children.length === 0 && !stateManager.hasError()) {
       setIsLaneFormVisible(true);
@@ -426,6 +442,150 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
       filePath,
     };
   }, [view, stateManager, boardModifiers, filePath, dateColors, tagColors]);
+
+  const renameTagsAcrossBoard = useCallback(
+    (source: string, target: string) => {
+      const normalizedSource = normalizeTagInput(source);
+      const normalizedTarget = normalizeTagInput(target);
+
+      if (!normalizedSource || !normalizedTarget) {
+        new Notice('Please enter both source and target tags.');
+        return false;
+      }
+
+      if (normalizedSource === normalizedTarget) {
+        new Notice('Source and target tags are the same.');
+        return false;
+      }
+
+      const sourceParts = normalizedSource.slice(1).split('/');
+      const targetParts = normalizedTarget.slice(1).split('/');
+      const escapedSource = escapeRegExpStr(sourceParts.join('/'));
+      const boundary = '(?=$|[\\s.,;:!?)\\]]|/)';
+      const replaceInTitle = (title: string) =>
+        (title || '').replace(
+          new RegExp(`(^|\\s)#${escapedSource}${boundary}`, 'g'),
+          (_match, prefix) => {
+            return `${prefix}#${targetParts.join('/')}`;
+          }
+        );
+
+      const replaceTagParts = (tag: string) => {
+        const withoutHash = (tag || '').replace(/^#/, '');
+        const parts = withoutHash.split('/');
+        for (let i = 0; i < sourceParts.length; i++) {
+          if (parts[i] !== sourceParts[i]) return tag;
+        }
+        const nextParts = [...targetParts, ...parts.slice(sourceParts.length)];
+        return `#${nextParts.join('/')}`;
+      };
+
+      const mapItems = (items: Item[]) => {
+        let changed = false;
+        const nextItems = items.map((item) => {
+          const updatedTitle = replaceInTitle(item.data.titleRaw || '');
+          if (updatedTitle !== item.data.titleRaw) {
+            changed = true;
+            return stateManager.updateItemContent(item, updatedTitle);
+          }
+
+          const tags = item.data.metadata?.tags;
+          if (tags?.length) {
+            const nextTags = tags.map(replaceTagParts);
+            if (nextTags.some((t, idx) => t !== tags[idx])) {
+              changed = true;
+              return update(item, {
+                data: {
+                  metadata: {
+                    tags: { $set: Array.from(new Set(nextTags)) },
+                  },
+                },
+              });
+            }
+          }
+
+          return item;
+        });
+
+        return { items: changed ? nextItems : items, changed };
+      };
+
+      let hasChanges = false;
+
+      stateManager.setState((board) => {
+        const nextLanes = board.children.map((lane) => {
+          const { items, changed } = mapItems(lane.children);
+          if (changed) {
+            hasChanges = true;
+            return update(lane, { children: { $set: items } });
+          }
+          return lane;
+        });
+
+        const archiveResult = mapItems(board.data.archive || []);
+        if (archiveResult.changed) hasChanges = true;
+
+        if (!hasChanges) return board;
+
+        return update(board, {
+          children: { $set: nextLanes },
+          data: { archive: { $set: archiveResult.items } },
+        });
+      });
+
+      if (hasChanges) {
+        new Notice(`Renamed ${normalizedSource} to ${normalizedTarget}`);
+        return true;
+      }
+
+      new Notice(`No cards use ${normalizedSource}`);
+      return false;
+    },
+    [stateManager]
+  );
+
+  useEffect(() => {
+    const onRenameTag = () => {
+      const modal = new RenameTagModal(view.app, (from, to) => renameTagsAcrossBoard(from, to));
+      modal.open();
+    };
+
+    view.emitter.on('rename-tag', onRenameTag);
+    return () => view.emitter.off('rename-tag', onRenameTag);
+  }, [renameTagsAcrossBoard, view]);
+
+  const tagTree = useMemo(() => {
+    const top = ['work', 'aidug', 'personal', 'household'];
+    const tree: Record<
+      string,
+      Map<string, { hasThisWeek: boolean; total: number; inLater: number; inWishlist: number }>
+    > = Object.fromEntries(top.map((t) => [t, new Map()]));
+    boardData?.children.forEach((lane) => {
+      const laneTitle = lane.data.title?.trim().toLowerCase();
+      lane.children.forEach((item) => {
+        const tags = item.data.metadata?.tags || [];
+        const date = item.data.metadata?.date;
+        const isThisWeek = date ? date.isSame(moment(), 'isoWeek') : false;
+        tags.forEach((tag: string) => {
+          const parts = tag.replace(/^#/, '').split(/[\/>]+/);
+          if (parts.length < 2) return;
+          const root = parts[0].toLowerCase();
+          const rest = parts.slice(1).join('/');
+          if (!rest) return;
+          if (tree[root]) {
+            const current =
+              tree[root].get(rest) || { hasThisWeek: false, total: 0, inLater: 0, inWishlist: 0 };
+            if (isThisWeek) current.hasThisWeek = true;
+            current.total += 1;
+            if (laneTitle === 'later') current.inLater += 1;
+            if (laneTitle === 'wishlist') current.inWishlist += 1;
+            tree[root].set(rest, current);
+          }
+        });
+      });
+    });
+    return tree;
+  }, [boardData]);
 
   const html5DragHandlers = createHTMLDndHandlers(stateManager);
 

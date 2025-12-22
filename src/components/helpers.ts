@@ -28,6 +28,45 @@ export function c(className: string) {
   return cls;
 }
 
+export function applyDateToItem(
+  stateManager: StateManager,
+  it: Item,
+  date: any
+): Item {
+  if (!date || !date.isValid?.()) return it;
+  const dateFormat = stateManager.getSetting('date-format');
+  const shouldLinkDates = stateManager.getSetting('link-date-to-daily-note');
+  const dateTrigger = stateManager.getSetting('date-trigger');
+  const contentMatch = shouldLinkDates
+    ? '(?:\\[[^\\]]+\\]\\([^)]+\\)|\\[\\[[^\\]]+\\]\\])'
+    : '{[^}]+}';
+  const dateRegEx = new RegExp(`(^|\\s)${escapeRegExpStr(dateTrigger as string)}${contentMatch}`);
+  const formattedDate = date.format(dateFormat);
+  const wrappedDate = shouldLinkDates
+    ? buildLinkToDailyNote(stateManager.app, formattedDate)
+    : `{${formattedDate}}`;
+
+  let titleRaw = it.data.titleRaw || '';
+  if (dateRegEx.test(titleRaw)) {
+    titleRaw = titleRaw.replace(dateRegEx, `$1${dateTrigger}${wrappedDate}`);
+  } else {
+    titleRaw = `${titleRaw} ${dateTrigger}${wrappedDate}`.trim();
+  }
+
+  const newMetadata = {
+    ...(it.data?.metadata ?? {}),
+    date,
+    dateStr: date.format('YYYY-MM-DD'),
+  };
+
+  return update(it, {
+    data: {
+      metadata: { $set: newMetadata },
+      titleRaw: { $set: titleRaw },
+    },
+  });
+}
+
 export function generateInstanceId(len: number = 9): string {
   return Math.random()
     .toString(36)
@@ -494,17 +533,33 @@ export function useSearchValue(
   setDebouncedSearchQuery: Dispatch<StateUpdater<string>>,
   setIsSearching: Dispatch<StateUpdater<boolean>>
 ) {
+  const normalize = (value: string) =>
+    value.replace(/^#+/, '').replace(/[^a-z0-9]/gi, '').toLocaleLowerCase();
+
   return useMemo<SearchContextProps>(() => {
-    query = query.trim().toLocaleLowerCase();
+    const rawQuery = query.trim();
+    const loweredQuery = rawQuery.toLocaleLowerCase();
+    const normalizedQuery = normalize(rawQuery);
+    const isTagQuery = rawQuery.length > 0 && !/\s/.test(rawQuery);
 
     const lanes = new Set<Lane>();
     const items = new Set<Item>();
 
-    if (query) {
+    if (rawQuery) {
       board.children.forEach((lane) => {
         let laneMatched = false;
         lane.children.forEach((item) => {
-          if (item.data.titleSearch.includes(query)) {
+          const tokenized = item.data.titleSearch
+            .split(/\s+/)
+            .map((t) => normalize(t))
+            .filter(Boolean);
+
+          const matches = isTagQuery
+            ? normalizedQuery && tokenized.includes(normalizedQuery)
+            : (normalizedQuery && tokenized.includes(normalizedQuery)) ||
+              item.data.titleSearch.toLocaleLowerCase().includes(loweredQuery);
+
+          if (matches) {
             laneMatched = true;
             items.add(item);
           }

@@ -24,6 +24,9 @@ import { ItemMenuButton } from './ItemMenuButton';
 import { ItemMetadata } from './MetadataTable';
 import { getItemClassModifiers } from './helpers';
 
+const normalizeSearchToken = (value: string) =>
+  value.replace(/^#+/, '').replace(/[^a-z0-9]/gi, '').toLocaleLowerCase();
+
 export interface DraggableItemProps {
   item: Item;
   itemIndex: number;
@@ -146,7 +149,21 @@ export const DraggableItem = memo(function DraggableItem(props: DraggableItemPro
 
   const bindHandle = useDragHandle(measureRef, measureRef);
 
-  const isMatch = search?.query ? innerProps.item.data.titleSearch.includes(search.query) : false;
+  const isMatch = (() => {
+    if (!search?.query) return false;
+    const rawQuery = search.query.trim();
+    const loweredQuery = rawQuery.toLocaleLowerCase();
+    const normalizedQuery = normalizeSearchToken(rawQuery);
+    const isTagQuery = rawQuery.length > 0 && !/\s/.test(rawQuery);
+    const tokens = innerProps.item.data.titleSearch
+      .split(/\s+/)
+      .map((t) => normalizeSearchToken(t))
+      .filter(Boolean);
+    return isTagQuery
+      ? normalizedQuery && tokens.includes(normalizedQuery)
+      : (normalizedQuery && tokens.includes(normalizedQuery)) ||
+          innerProps.item.data.titleSearch.toLocaleLowerCase().includes(loweredQuery);
+  })();
   const classModifiers: string[] = getItemClassModifiers(innerProps.item);
 
   return (
@@ -191,7 +208,6 @@ export const Items = memo(function Items({ isStatic, items, shouldMarkItemsCompl
   const search = useContext(SearchContext);
   const { view } = useContext(KanbanContext);
   const boardView = view.useViewState(frontmatterKey);
-
   return (
     <>
       {items.map((item, i) => {
