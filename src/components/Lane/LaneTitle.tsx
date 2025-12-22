@@ -11,6 +11,7 @@ import { EditState, EditingState, isEditing } from '../types';
 
 export interface LaneTitleProps {
   title: string;
+  displayTitle?: string;
   maxItems?: number;
   editState: EditState;
   setEditState: Dispatch<StateUpdater<EditState>>;
@@ -52,7 +53,14 @@ export function LaneLimitCounter({
   );
 }
 
-export function LaneTitle({ maxItems, editState, setEditState, title, onChange }: LaneTitleProps) {
+export function LaneTitle({
+  maxItems,
+  editState,
+  setEditState,
+  title,
+  displayTitle,
+  onChange,
+}: LaneTitleProps) {
   const { stateManager } = useContext(KanbanContext);
   const titleRef = useRef<string | null>(null);
 
@@ -96,7 +104,7 @@ export function LaneTitle({ maxItems, editState, setEditState, title, onChange }
         />
       ) : (
         <div className={c('lane-title-text')}>
-          <MarkdownRenderer markdownString={title} />
+          <MarkdownRenderer markdownString={displayTitle || title} />
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import animateScrollTo from 'animated-scroll-to';
 import classcat from 'classcat';
 import update from 'immutability-helper';
+import { moment } from 'obsidian';
 import { Fragment, memo, useCallback, useContext, useMemo, useRef, useState } from 'preact/compat';
 import {
   DraggableProps,
@@ -18,7 +19,7 @@ import { getTaskStatusDone } from 'src/parsers/helpers/inlineMetadata';
 import { Items } from '../Item/Item';
 import { ItemForm } from '../Item/ItemForm';
 import { KanbanContext, SearchContext, SortContext } from '../context';
-import { c, generateInstanceId } from '../helpers';
+import { applyDateToItem, c, generateInstanceId } from '../helpers';
 import { DataTypes, EditState, EditingState, Item, Lane } from '../types';
 import { LaneHeader } from './LaneHeader';
 
@@ -67,6 +68,27 @@ function DraggableLaneRaw({
   const shouldMarkItemsComplete = !!lane.data.shouldMarkItemsComplete;
   const isCompactPrepend = insertionMethod === 'prepend-compact';
   const shouldPrepend = isCompactPrepend || insertionMethod === 'prepend';
+  const dayMap = [
+    { idx: 0, aliases: ['mon', 'monday'] },
+    { idx: 1, aliases: ['tue', 'tues', 'tuesday'] },
+    { idx: 2, aliases: ['wed', 'weds', 'wednesday'] },
+    { idx: 3, aliases: ['thu', 'thur', 'thurs', 'thursday'] },
+    { idx: 4, aliases: ['fri', 'friday'] },
+  ];
+  const lowerTitle = (lane.data.title || '').trim().toLowerCase();
+  const matchedDay = dayMap.find((d) => d.aliases.includes(lowerTitle));
+  const todayIndex = moment().isoWeekday() - 1; // 0-based Monday
+  const isTodayLane = matchedDay?.idx === todayIndex;
+  const laneDateFromTitle = (title?: string) => {
+    if (!title) return null;
+    const lower = title.trim().toLowerCase();
+    if (lower === 'later') return moment().startOf('isoWeek').add(1, 'week');
+    if (lower === 'wishlist') return moment().add(3, 'months').startOf('month');
+    const idx = dayMap.find((d) => d.aliases.includes(lower))?.idx;
+    if (idx === undefined) return null;
+    return moment().startOf('isoWeek').add(idx, 'day');
+  };
+  const laneDate = laneDateFromTitle(lane.data.title);
 
   const toggleIsCollapsed = useCallback(() => {
     stateManager.setState((board) => {
@@ -83,19 +105,29 @@ function DraggableLaneRaw({
     (items: Item[]) => {
       boardModifiers[shouldPrepend ? 'prependItems' : 'appendItems'](
         [...path, lane.children.length - 1],
-        items.map((item) =>
-          update(item, {
+        items.map((item) => {
+          const withDate = applyDateToItem(stateManager, item, laneDate);
+          const laneLower = lane.data.title?.trim().toLowerCase();
+
+          return update(withDate, {
             data: {
               checked: {
                 // Mark the item complete if we're moving into a completed lane
                 $set: shouldMarkItemsComplete,
               },
               checkChar: {
-                $set: shouldMarkItemsComplete ? getTaskStatusDone() : ' ',
+                $set:
+                  laneLower === 'later'
+                    ? '>'
+                    : laneLower === 'wishlist'
+                    ? '<'
+                    : shouldMarkItemsComplete
+                    ? getTaskStatusDone()
+                    : ' ',
               },
             },
-          })
-        )
+          });
+        })
       );
 
       // TODO: can we find a less brute force way to do this?
@@ -147,6 +179,7 @@ function DraggableLaneRaw({
             'is-sorting': isSorting,
             'collapse-horizontal': isCollapsed && collapseDir === 'horizontal',
             'collapse-vertical': isCollapsed && collapseDir === 'vertical',
+            'is-today': isTodayLane,
           },
         ])}
         style={laneStyles}
