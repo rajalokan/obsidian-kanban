@@ -3,10 +3,11 @@ import { Menu, Platform, TFile, TFolder } from 'obsidian';
 import { Dispatch, StateUpdater, useCallback } from 'preact/hooks';
 import { StateManager } from 'src/StateManager';
 import { Path } from 'src/dnd/types';
-import { moveEntity } from 'src/dnd/util/data';
+import { moveEntity, updateEntity } from 'src/dnd/util/data';
 import { t } from 'src/lang/helpers';
 
 import { BoardModifiers } from '../../helpers/boardModifiers';
+import { setTaskStatus } from './ItemStatus';
 import { applyTemplate, escapeRegExpStr, generateInstanceId } from '../helpers';
 import { EditState, Item } from '../types';
 import {
@@ -44,11 +45,74 @@ export function useItemMenu({
       const hasDate = !!item.data.metadata.date;
       const hasTime = !!item.data.metadata.time;
 
-      const menu = new Menu().addItem((i) => {
+      const menu = new Menu();
+
+      // Status submenu at the top
+      menu
+        .addItem((menuItem) => {
+          const submenu = (menuItem as any)
+            .setTitle('Status')
+            .setIcon('lucide-badge-check')
+            .setSubmenu();
+
+          const setStatus = (symbol: string, checked: boolean) => {
+            const updated = setTaskStatus(item, symbol, checked);
+            const targetLane =
+              symbol === '>' ? 'later' : symbol === '<' ? 'wishlist' : null;
+
+            if (targetLane) {
+              stateManager.setState((board) => {
+                const targetIndex = board.children.findIndex(
+                  (lane) => lane.data.title?.trim().toLowerCase() === targetLane
+                );
+                if (targetIndex === -1) return board;
+
+                const withUpdatedItem = updateEntity(board, path, { $set: updated });
+                const destination = [
+                  targetIndex,
+                  withUpdatedItem.children[targetIndex].children.length,
+                ];
+                return moveEntity(withUpdatedItem, path, destination);
+              });
+              return;
+            }
+
+            boardModifiers.updateItem(path, updated);
+          };
+
+          submenu
+            .addItem((i) =>
+              i.setTitle('ToDo')
+                .setIcon('lucide-circle')
+                .setChecked(item.data.checkChar === ' ' && !item.data.checked)
+                .onClick(() => setStatus(' ', false))
+            )
+            .addItem((i) =>
+              i.setTitle('In Progress')
+                .setIcon('lucide-rotate-cw')
+                .setChecked(item.data.checkChar === '~' && !item.data.checked)
+                .onClick(() => setStatus('~', false))
+            )
+            .addItem((i) =>
+              i.setTitle('Done')
+                .setIcon('lucide-check')
+                .setChecked(item.data.checkChar?.toUpperCase() === 'X')
+                .onClick(() => setStatus('X', true))
+            )
+            .addItem((i) =>
+              i.setTitle('Cancelled')
+                .setIcon('lucide-minus-circle')
+                .setChecked(item.data.checkChar === '-')
+                .onClick(() => setStatus('-', false))
+            );
+        })
+        .addSeparator();
+
+      menu.addItem((i) => {
         i.setIcon('lucide-edit')
           .setTitle(t('Edit card'))
           .onClick(() => setEditState(coordinates));
-      });
+      }).addSeparator();
 
       menu
         .addItem((i) => {
