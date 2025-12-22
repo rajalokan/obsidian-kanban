@@ -225,14 +225,28 @@ export function getTemplatePlugins(app: App) {
 }
 
 export function getTagColorFn(tagColors: TagColor[]) {
+  const normalize = (key: string) => {
+    if (!key) return '';
+    return key.startsWith('#') ? key : `#${key}`;
+  };
+
   const tagMap = (tagColors || []).reduce<Record<string, TagColor>>((total, current) => {
     if (!current.tagKey) return total;
-    total[current.tagKey] = current;
+    const key = normalize(current.tagKey);
+    total[key] = current;
     return total;
   }, {});
 
   return (tag: string) => {
-    if (tagMap[tag]) return tagMap[tag];
+    const normalized = normalize(tag);
+    if (tagMap[normalized]) return tagMap[normalized];
+
+    // Fallback to longest prefix match so colors apply to child tags (e.g., #Work covers #Work/Modus).
+    const match = Object.keys(tagMap)
+      .filter((key) => normalized === key || normalized.startsWith(`${key}/`))
+      .sort((a, b) => b.length - a.length)[0];
+
+    if (match) return tagMap[match];
     return null;
   };
 }
