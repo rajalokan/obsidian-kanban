@@ -1,7 +1,7 @@
 import animateScrollTo from 'animated-scroll-to';
 import classcat from 'classcat';
 import update from 'immutability-helper';
-import { App, Modal, Notice } from 'obsidian';
+import { App, Modal, Notice, moment } from 'obsidian';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/compat';
 import { KanbanView } from 'src/KanbanView';
 import { StateManager } from 'src/StateManager';
@@ -142,6 +142,10 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
   const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [showSidebar, setShowSidebar] = useState<boolean>(false);
+  const [epicFilterMode, setEpicFilterMode] = useState<'all' | 'thisWeek' | 'later' | 'wishlist'>(
+    'thisWeek'
+  );
 
   const [isLaneFormVisible, setIsLaneFormVisible] = useState<boolean>(
     boardData?.children.length === 0
@@ -164,6 +168,22 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
       setIsLaneFormVisible(true);
     }
   }, [boardData?.children.length, stateManager]);
+
+  const applySearch = useCallback(
+    (query: string) => {
+      const trimmed = query ? (query.startsWith('#') ? query : `#${query}`) : '';
+      if (!trimmed) {
+        setIsSearching(false);
+        setSearchQuery('');
+        setDebouncedSearchQuery('');
+      } else {
+        setIsSearching(true);
+        setSearchQuery(trimmed);
+        setDebouncedSearchQuery(trimmed);
+      }
+    },
+    [setIsSearching, setSearchQuery, setDebouncedSearchQuery]
+  );
 
   const onNewLane = useCallback(() => {
     rootRef.current?.win.setTimeout(() => {
@@ -365,6 +385,39 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
     return getBoardModifiers(view, stateManager);
   }, [stateManager, view]);
 
+  const tagTree = useMemo(() => {
+    const top = ['work', 'aidug', 'personal', 'household'];
+    const tree: Record<
+      string,
+      Map<string, { hasThisWeek: boolean; total: number; inLater: number; inWishlist: number }>
+    > = Object.fromEntries(top.map((t) => [t, new Map()]));
+    boardData?.children.forEach((lane) => {
+      const laneTitle = lane.data.title?.trim().toLowerCase();
+      lane.children.forEach((item) => {
+        const tags = item.data.metadata?.tags || [];
+        const date = item.data.metadata?.date;
+        const isThisWeek = date ? date.isSame(moment(), 'isoWeek') : false;
+        tags.forEach((tag: string) => {
+          const parts = tag.replace(/^#/, '').split(/[\/>]+/);
+          if (parts.length < 2) return;
+          const root = parts[0].toLowerCase();
+          const rest = parts.slice(1).join('/');
+          if (!rest) return;
+          if (tree[root]) {
+            const current =
+              tree[root].get(rest) || { hasThisWeek: false, total: 0, inLater: 0, inWishlist: 0 };
+            if (isThisWeek) current.hasThisWeek = true;
+            current.total += 1;
+            if (laneTitle === 'later') current.inLater += 1;
+            if (laneTitle === 'wishlist') current.inWishlist += 1;
+            tree[root].set(rest, current);
+          }
+        });
+      });
+    });
+    return tree;
+  }, [boardData]);
+
   const kanbanContext = useMemo(() => {
     return {
       view,
@@ -418,11 +471,89 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
               baseClassName,
               {
                 'something-is-dragging': isAnythingDragging,
+                [c('epic-sidebar-open')]: showSidebar,
               },
               ...getCSSClass(boardData.data.frontmatter),
             ])}
             {...html5DragHandlers}
           >
+            <div
+              className={c('epic-sidebar-hit')}
+              onMouseEnter={() => setShowSidebar(true)}
+            ></div>
+            <div
+              className={classcat([c('epic-sidebar'), { 'is-open': showSidebar }])}
+              onMouseLeave={() => setShowSidebar(false)}
+            >
+              <div className={c('epic-sidebar-content')}>
+                <button
+                  className={c('epic-sidebar-header')}
+                  onClick={() => applySearch('')}
+                >
+                  Epics
+                </button>
+                <div className={c('epic-sidebar-filter-block')}>
+                  {[
+                    { mode: 'all', label: 'All' },
+                    { mode: 'thisWeek', label: 'This week' },
+                    { mode: 'later', label: 'Later' },
+                    { mode: 'wishlist', label: 'Wishlist' },
+                  ].map((f) => (
+                    <button
+                      key={f.mode}
+                      className={classcat([
+                        c('epic-sidebar-filter-item'),
+                        { 'is-active': epicFilterMode === f.mode },
+                      ])}
+                      onClick={() => setEpicFilterMode(f.mode as any)}
+                    >
+                      <span className={c('epic-sidebar-filter-label')}>{f.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className={c('epic-sidebar-divider')}></div>
+                {['work', 'aidug', 'personal', 'household'].map((root) => {
+                  const entries = Array.from(tagTree[root] || []);
+                  const children = entries.filter(([, meta]) => {
+                    if (epicFilterMode === 'all') return true;
+                    if (epicFilterMode === 'thisWeek') return meta.hasThisWeek;
+                    if (epicFilterMode === 'later') return meta.total > 0 && meta.inLater === meta.total;
+                    if (epicFilterMode === 'wishlist')
+                      return meta.total > 0 && meta.inWishlist === meta.total;
+                    return true;
+                  });
+                  if (children.length === 0) return null;
+                  return (
+                    <div key={root} className={c('epic-sidebar-group')}>
+                      <button
+                        className={c('epic-sidebar-group-title')}
+                        onClick={() => applySearch(root)}
+                      >
+                        {root}
+                      </button>
+                      <div className={c('epic-sidebar-group-items')}>
+                        {children.map(([child]) => {
+                          const label = child.includes('/') ? child.split('/').pop() : child;
+                          const query = `${root}/${child}`;
+                          return (
+                            <button
+                              key={query}
+                              className={c('epic-sidebar-item')}
+                              onClick={() => {
+                                applySearch(query);
+                              }}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {(isLaneFormVisible || boardData.children.length === 0) && (
               <LaneForm onNewLane={onNewLane} closeLaneForm={closeLaneForm} />
             )}
