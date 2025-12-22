@@ -26,3 +26,5 @@ If you find this plugin useful and would like to support its development, you ca
 - Tag colors now cascade to child tags via longest-prefix matching (e.g., color set for `#Work` also applies to `#Work/FeatureX`). [#02](https://github.com/rajalokan/obsidian-kanban/pull/2)
 - Status menu re-ordered and simplified to `ToDo [ ]`, `In Progress [~]`, `Done [X]`, and `Cancelled [-]` only. [#03](https://github.com/rajalokan/obsidian-kanban/pull/3)
 - Lane-driven status/date automation: moving cards into `Weekday`/`Later`/`Wishlist` lanes auto-inserts an appropriate date (weekdays, next Monday for Later, first day three months out for Wishlist, etc.). [#04](https://github.com/rajalokan/obsidian-kanban/pull/4)
+
+- Added “Rename tags” button with compact modal; This button action normalizes hashes and renames tags across all cards (including archive) with hierarchical tag support. [#05](https://github.com/rajalokan/obsidian-kanban/pull/5)
