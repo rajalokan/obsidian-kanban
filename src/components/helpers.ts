@@ -12,6 +12,7 @@ import {
   toggleTask,
 } from 'src/parsers/helpers/inlineMetadata';
 
+import { buildLinkToDailyNote } from '../helpers';
 import { SearchContextProps } from './context';
 import { Board, DataKey, DateColor, Item, Lane, PageData, TagColor } from './types';
 
@@ -33,6 +34,41 @@ export function generateInstanceId(len: number = 9): string {
     .slice(2, 2 + len);
 }
 
+export function applyDateToItem(stateManager: StateManager, it: Item, date: any): Item {
+  if (!date || !date.isValid?.()) return it;
+  const dateFormat = stateManager.getSetting('date-format');
+  const shouldLinkDates = stateManager.getSetting('link-date-to-daily-note');
+  const dateTrigger = stateManager.getSetting('date-trigger');
+  const contentMatch = shouldLinkDates
+    ? '(?:\\[[^\\]]+\\]\\([^)]+\\)|\\[\\[[^\\]]+\\]\\])'
+    : '{[^}]+}';
+  const dateRegEx = new RegExp(`(^|\\s)${escapeRegExpStr(dateTrigger as string)}${contentMatch}`);
+  const formattedDate = date.format(dateFormat);
+  const wrappedDate = shouldLinkDates
+    ? buildLinkToDailyNote(stateManager.app, formattedDate)
+    : `{${formattedDate}}`;
+
+  let titleRaw = it.data.titleRaw || '';
+  if (dateRegEx.test(titleRaw)) {
+    titleRaw = titleRaw.replace(dateRegEx, `$1${dateTrigger}${wrappedDate}`);
+  } else {
+    titleRaw = `${titleRaw} ${dateTrigger}${wrappedDate}`.trim();
+  }
+
+  const newMetadata = {
+    ...(it.data?.metadata ?? {}),
+    date,
+    dateStr: date.format('YYYY-MM-DD'),
+  };
+
+  return update(it, {
+    data: {
+      metadata: { $set: newMetadata },
+      titleRaw: { $set: titleRaw },
+    },
+  });
+}
+
 export function maybeCompleteForMove(
   sourceStateManager: StateManager,
   sourceBoard: Board,
@@ -44,9 +80,92 @@ export function maybeCompleteForMove(
 ): { next: Item; replacement?: Item } {
   const sourceParent = getEntityFromPath(sourceBoard, sourcePath.slice(0, -1));
   const destinationParent = getEntityFromPath(destinationBoard, destinationPath.slice(0, -1));
+  const destinationTitle = destinationParent?.data?.title?.trim().toLowerCase();
+
+  const dateFromLane = (title?: string) => {
+    if (!title) return null;
+    const lower = title.trim().toLowerCase();
+    const dayMap: Record<string, number> = {
+      mon: 0,
+      monday: 0,
+      tue: 1,
+      tues: 1,
+      tuesday: 1,
+      wed: 2,
+      weds: 2,
+      wednesday: 2,
+      thu: 3,
+      thur: 3,
+      thurs: 3,
+      thursday: 3,
+      fri: 4,
+      friday: 4,
+    };
+    if (lower === 'later') return moment().startOf('isoWeek').add(1, 'week');
+    if (lower === 'wishlist') return moment().add(3, 'months').startOf('month');
+    const idx = dayMap[lower];
+    if (idx === undefined) return null;
+    return moment().startOf('isoWeek').add(idx, 'day');
+  };
+
+  const laneDate = dateFromLane(destinationParent?.data?.title);
+  item = applyDateToItem(destinationStateManager, item, laneDate);
+
+  // Normalize status when moving into Later/Wishlist lanes.
+  if (destinationTitle === 'later') {
+    item = update(item, {
+      data: {
+        checked: { $set: false },
+        checkChar: { $set: '>' },
+      },
+    });
+  } else if (destinationTitle === 'wishlist') {
+    item = update(item, {
+      data: {
+        checked: { $set: false },
+        checkChar: { $set: '<' },
+      },
+    });
+  }
 
   const oldShouldComplete = sourceParent?.data?.shouldMarkItemsComplete;
   const newShouldComplete = destinationParent?.data?.shouldMarkItemsComplete;
+
+  // If dropped into "Today" or "This week", reset to open task marker.
+  if (destinationTitle === 'today' || destinationTitle === 'this week') {
+    return {
+      next: update(item, {
+        data: {
+          checked: { $set: false },
+          checkChar: { $set: ' ' },
+        },
+      }),
+    };
+  }
+
+  // If dropped into "Tomorrow", set the task marker to ">". Case-insensitive match on lane title.
+  if (destinationTitle === 'tomorrow') {
+    return {
+      next: update(item, {
+        data: {
+          checked: { $set: false },
+          checkChar: { $set: '>' },
+        },
+      }),
+    };
+  }
+
+  // Force-complete when moving into a lane named "Done" (case-insensitive).
+  if (destinationTitle === 'done') {
+    return {
+      next: update(item, {
+        data: {
+          checked: { $set: true },
+          checkChar: { $set: 'X' },
+        },
+      }),
+    };
+  }
 
   // If neither the old or new lane set it complete, leave it alone
   if (!oldShouldComplete && !newShouldComplete) return { next: item };

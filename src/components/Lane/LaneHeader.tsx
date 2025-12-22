@@ -1,5 +1,5 @@
 import update from 'immutability-helper';
-import { Menu } from 'obsidian';
+import { Menu, moment } from 'obsidian';
 import { memo } from 'preact/compat';
 import { Dispatch, StateUpdater, useCallback, useContext, useEffect, useState } from 'preact/hooks';
 import { useNestedEntityPath } from 'src/dnd/components/Droppable';
@@ -127,6 +127,23 @@ export const LaneHeader = memo(function LaneHeader({
     [isCollapsed, setEditState]
   );
 
+  const baseTitle = (lane.data.title || '').trim();
+  const dayMap = [
+    { idx: 0, aliases: ['mon', 'monday'], short: 'Mon' },
+    { idx: 1, aliases: ['tue', 'tues', 'tuesday'], short: 'Tue' },
+    { idx: 2, aliases: ['wed', 'weds', 'wednesday'], short: 'Wed' },
+    { idx: 3, aliases: ['thu', 'thur', 'thurs', 'thursday'], short: 'Thu' },
+    { idx: 4, aliases: ['fri', 'friday'], short: 'Fri' },
+  ];
+  const lower = baseTitle.toLowerCase();
+  const match = dayMap.find((d) => d.aliases.includes(lower));
+  let displayTitle: string | undefined = undefined;
+
+  if (match) {
+    const dateLabel = moment().startOf('isoWeek').add(match.idx, 'day').format('D MMM');
+    displayTitle = `${match.short} (${dateLabel})`;
+  }
+
   return (
     <>
       <div
@@ -149,6 +166,7 @@ export const LaneHeader = memo(function LaneHeader({
           onChange={onLaneTitleChange}
           setEditState={setEditState}
           title={lane.data.title}
+          displayTitle={displayTitle}
         />
 
         <LaneLimitCounter
