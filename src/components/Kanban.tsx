@@ -1,6 +1,7 @@
 import animateScrollTo from 'animated-scroll-to';
 import classcat from 'classcat';
 import update from 'immutability-helper';
+import { App, Modal, Notice } from 'obsidian';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/compat';
 import { KanbanView } from 'src/KanbanView';
 import { StateManager } from 'src/StateManager';
@@ -19,8 +20,8 @@ import { Lanes } from './Lane/Lane';
 import { LaneForm } from './Lane/LaneForm';
 import { TableView } from './Table/Table';
 import { KanbanContext, SearchContext } from './context';
-import { baseClassName, c, useSearchValue } from './helpers';
-import { DataTypes } from './types';
+import { baseClassName, c, escapeRegExpStr, useSearchValue } from './helpers';
+import { DataTypes, Item } from './types';
 
 const boardScrollTiggers = [DataTypes.Item, DataTypes.Lane];
 const boardAccepts = [DataTypes.Lane];
@@ -29,6 +30,92 @@ interface KanbanProps {
   stateManager: StateManager;
   view: KanbanView;
 }
+
+type RenameSubmit = (oldTag: string, newTag: string) => boolean | void;
+
+class RenameTagModal extends Modal {
+  private onSubmit: RenameSubmit;
+  private oldTag = '';
+  private newTag = '';
+  private handleOutsideClick: (evt: MouseEvent) => void;
+  private bgEl: HTMLElement | null = null;
+
+  constructor(app: App, onSubmit: RenameSubmit) {
+    super(app);
+    this.onSubmit = onSubmit;
+  }
+
+  private submit() {
+    const shouldClose = this.onSubmit(this.oldTag, this.newTag);
+    if (shouldClose !== false) {
+      this.close();
+    }
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.modalEl.addClass(c('rename-tag-modal-container'));
+    this.bgEl = this.modalEl.parentElement;
+    this.bgEl?.addClass(c('rename-tag-modal-bg'));
+
+    const wrapper = contentEl.createDiv({ cls: c('rename-tag-modal') });
+
+    const oldInput = wrapper.createEl('input', {
+      type: 'text',
+      placeholder: '#old/tag',
+      cls: c('rename-tag-input'),
+    });
+    oldInput.addEventListener('input', (evt) => {
+      this.oldTag = (evt.target as HTMLInputElement).value;
+    });
+    oldInput.addEventListener('keydown', (evt) => {
+      if (evt.key === 'Enter') {
+        evt.preventDefault();
+        newInput.focus();
+      }
+    });
+
+    const newInput = wrapper.createEl('input', {
+      type: 'text',
+      placeholder: '#new/tag',
+      cls: c('rename-tag-input'),
+    });
+    newInput.addEventListener('input', (evt) => {
+      this.newTag = (evt.target as HTMLInputElement).value;
+    });
+    newInput.addEventListener('keydown', (evt) => {
+      if (evt.key === 'Enter') {
+        evt.preventDefault();
+        this.submit();
+      }
+    });
+
+    oldInput.focus();
+
+    this.handleOutsideClick = (evt: MouseEvent) => {
+      if (evt.target === this.modalEl) {
+        this.close();
+      }
+    };
+    this.modalEl.addEventListener('click', this.handleOutsideClick);
+  }
+
+  onClose() {
+    if (this.handleOutsideClick) {
+      this.modalEl.removeEventListener('click', this.handleOutsideClick);
+    }
+    this.bgEl?.removeClass(c('rename-tag-modal-bg'));
+    this.contentEl.empty();
+  }
+}
+
+const normalizeTagInput = (value: string) => {
+  const trimmed = value?.trim();
+  if (!trimmed) return '';
+  const withoutHash = trimmed.replace(/^#+/, '');
+  return withoutHash ? `#${withoutHash}` : '';
+};
 
 function getCSSClass(frontmatter: Record<string, any>): string[] {
   const classes = [];
@@ -162,6 +249,117 @@ export const Kanban = ({ view, stateManager }: KanbanProps) => {
       );
     }
   }, [boardData?.data.archive.length, maxArchiveLength]);
+
+  const renameTagsAcrossBoard = useCallback(
+    (source: string, target: string) => {
+      const normalizedSource = normalizeTagInput(source);
+      const normalizedTarget = normalizeTagInput(target);
+
+      if (!normalizedSource || !normalizedTarget) {
+        new Notice('Please enter both source and target tags.');
+        return false;
+      }
+
+      if (normalizedSource === normalizedTarget) {
+        new Notice('Source and target tags are the same.');
+        return false;
+      }
+
+      const sourceParts = normalizedSource.slice(1).split('/');
+      const targetParts = normalizedTarget.slice(1).split('/');
+      const escapedSource = escapeRegExpStr(sourceParts.join('/'));
+      const boundary = '(?=$|[\\s.,;:!?)\\]]|/)';
+      const replaceInTitle = (title: string) =>
+        (title || '').replace(
+          new RegExp(`(^|\\s)#${escapedSource}${boundary}`, 'g'),
+          (_match, prefix) => {
+            return `${prefix}#${targetParts.join('/')}`;
+          }
+        );
+
+      const replaceTagParts = (tag: string) => {
+        const withoutHash = (tag || '').replace(/^#/, '');
+        const parts = withoutHash.split('/');
+        for (let i = 0; i < sourceParts.length; i++) {
+          if (parts[i] !== sourceParts[i]) return tag;
+        }
+        const nextParts = [...targetParts, ...parts.slice(sourceParts.length)];
+        return `#${nextParts.join('/')}`;
+      };
+
+      const mapItems = (items: Item[]) => {
+        let changed = false;
+        const nextItems = items.map((item) => {
+          const updatedTitle = replaceInTitle(item.data.titleRaw || '');
+          if (updatedTitle !== item.data.titleRaw) {
+            changed = true;
+            return stateManager.updateItemContent(item, updatedTitle);
+          }
+
+          const tags = item.data.metadata?.tags;
+          if (tags?.length) {
+            const nextTags = tags.map(replaceTagParts);
+            if (nextTags.some((t, idx) => t !== tags[idx])) {
+              changed = true;
+              return update(item, {
+                data: {
+                  metadata: {
+                    tags: { $set: Array.from(new Set(nextTags)) },
+                  },
+                },
+              });
+            }
+          }
+
+          return item;
+        });
+
+        return { items: changed ? nextItems : items, changed };
+      };
+
+      let hasChanges = false;
+
+      stateManager.setState((board) => {
+        const nextLanes = board.children.map((lane) => {
+          const { items, changed } = mapItems(lane.children);
+          if (changed) {
+            hasChanges = true;
+            return update(lane, { children: { $set: items } });
+          }
+          return lane;
+        });
+
+        const archiveResult = mapItems(board.data.archive || []);
+        if (archiveResult.changed) hasChanges = true;
+
+        if (!hasChanges) return board;
+
+        return update(board, {
+          children: { $set: nextLanes },
+          data: { archive: { $set: archiveResult.items } },
+        });
+      });
+
+      if (hasChanges) {
+        new Notice(`Renamed ${normalizedSource} to ${normalizedTarget}`);
+        return true;
+      }
+
+      new Notice(`No cards use ${normalizedSource}`);
+      return false;
+    },
+    [stateManager]
+  );
+
+  useEffect(() => {
+    const onRenameTag = () => {
+      const modal = new RenameTagModal(view.app, (from, to) => renameTagsAcrossBoard(from, to));
+      modal.open();
+    };
+
+    view.emitter.on('rename-tag', onRenameTag);
+    return () => view.emitter.off('rename-tag', onRenameTag);
+  }, [renameTagsAcrossBoard, view]);
 
   const boardModifiers = useMemo(() => {
     return getBoardModifiers(view, stateManager);
