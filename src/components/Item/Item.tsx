@@ -185,26 +185,71 @@ interface ItemsProps {
   isStatic?: boolean;
   items: Item[];
   shouldMarkItemsComplete: boolean;
+  enableSeparators?: boolean;
 }
 
-export const Items = memo(function Items({ isStatic, items, shouldMarkItemsComplete }: ItemsProps) {
+export const Items = memo(function Items({
+  isStatic,
+  items,
+  shouldMarkItemsComplete,
+  enableSeparators,
+}: ItemsProps) {
   const search = useContext(SearchContext);
-  const { view } = useContext(KanbanContext);
+  const { view, stateManager } = useContext(KanbanContext);
   const boardView = view.useViewState(frontmatterKey);
 
-  return (
-    <>
-      {items.map((item, i) => {
-        return search?.query && !search.items.has(item) ? null : (
-          <DraggableItem
-            key={boardView + item.id}
-            item={item}
-            itemIndex={i}
-            shouldMarkItemsComplete={shouldMarkItemsComplete}
-            isStatic={isStatic}
-          />
-        );
-      })}
-    </>
-  );
+  if (!enableSeparators) {
+    return (
+      <>
+        {items.map((item, i) => {
+          return search?.query && !search.items.has(item) ? null : (
+            <DraggableItem
+              key={boardView + item.id}
+              item={item}
+              itemIndex={i}
+              shouldMarkItemsComplete={shouldMarkItemsComplete}
+              isStatic={isStatic}
+            />
+          );
+        })}
+      </>
+    );
+  }
+
+  const dateDisplayFormat = stateManager.useSetting('date-display-format');
+  const elements: JSX.Element[] = [];
+  let lastDateKey: string | null = null;
+
+  items.forEach((item, i) => {
+    if (search?.query && !search.items.has(item)) return;
+
+    const targetDate = item.data.metadata.time ?? item.data.metadata.date;
+    const dateKey = targetDate ? targetDate.format('YYYY-MM-DD') : null;
+
+    if (dateKey && dateKey !== lastDateKey) {
+      elements.push(
+        <div key={`${boardView}${item.id}-separator`} className={c('item-separator')}>
+          <span className={c('item-separator-line')} />
+          <span className={c('item-separator-label')}>
+            {targetDate.format(dateDisplayFormat || 'YYYY-MM-DD')}
+          </span>
+          <span className={c('item-separator-line')} />
+        </div>
+      );
+    }
+
+    lastDateKey = dateKey ?? lastDateKey;
+
+    elements.push(
+      <DraggableItem
+        key={boardView + item.id}
+        item={item}
+        itemIndex={i}
+        shouldMarkItemsComplete={shouldMarkItemsComplete}
+        isStatic={isStatic}
+      />
+    );
+  });
+
+  return <>{elements}</>;
 });

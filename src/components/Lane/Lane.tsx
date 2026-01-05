@@ -228,6 +228,11 @@ function DraggableLaneRaw({
                       items={lane.children}
                       isStatic={isStatic}
                       shouldMarkItemsComplete={shouldMarkItemsComplete}
+                      enableSeparators={
+                        lowerTitle.startsWith('later') ||
+                        lowerTitle.startsWith('wishlist') ||
+                        lowerTitle.startsWith('past')
+                      }
                     />
                     <SortPlaceholder
                       accepts={laneAccepts}
