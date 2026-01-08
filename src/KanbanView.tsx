@@ -476,6 +476,14 @@ export class KanbanView extends TextFileView implements HoverParent {
       this.actionButtons['show-add-list'].remove();
       delete this.actionButtons['show-add-list'];
     }
+
+    if (!this.actionButtons['rename-tag']) {
+      const btn = this.addAction('lucide-edit-3', 'Rename tag', () => {
+        this.emitter.emit('rename-tag');
+      });
+      btn.addClass(c('ignore-click-outside'));
+      this.actionButtons['rename-tag'] = btn;
+    }
   };
 
   clear() {
