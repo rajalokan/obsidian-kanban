@@ -199,7 +199,7 @@ function DraggableLaneRaw({
               toggleIsCollapsed={toggleIsCollapsed}
             />
 
-            {!search?.query && !isCollapsed && shouldPrepend && (
+            {(!search?.query || search?.lanes?.has(lane)) && !isCollapsed && shouldPrepend && (
               <ItemForm
                 addItems={addItems}
                 hideButton={isCompactPrepend}
@@ -244,7 +244,7 @@ function DraggableLaneRaw({
               </DroppableComponent>
             )}
 
-            {!search?.query && !isCollapsed && !shouldPrepend && (
+            {(!search?.query || search?.lanes?.has(lane)) && !isCollapsed && !shouldPrepend && (
               <ItemForm addItems={addItems} editState={editState} setEditState={setEditState} />
             )}
           </CollapsedDropArea>
